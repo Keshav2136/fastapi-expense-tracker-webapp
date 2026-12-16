@@ -1,33 +1,35 @@
-"""Expense tracker API: FastAPI + SQLite (stdlib), amounts in integer cents."""
+"""Expense tracker web app + API: FastAPI.
+
+SQLite by default; set DATABASE_URL to a postgresql:// URL (e.g. a
+Supabase pooler string) to use Postgres instead -- see app.db and the
+README. Server-rendered dashboard/forms live in app.web; the JSON API
+below shares the same database and keeps amounts in integer cents.
+Optional API-key/JWT auth (off unless API_KEY or JWT_SECRET is set)
+lives in app.auth.
+"""
 import os
-import sqlite3
-from contextlib import contextmanager
 from datetime import date
 
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
-DB_PATH = os.environ.get("EXPENSE_DB", "expenses.db")
-app = FastAPI(title="Expense Tracker API")
+from app.auth import OptionalAuthMiddleware
+from app.db import connect
+
+DB_PATH = os.environ.get("EXPENSE_DB", "expenses.db")  # legacy default
+app = FastAPI(title="Expense Tracker", version="1.2.0")
+app.add_middleware(OptionalAuthMiddleware)
+
+SCHEMA = """CREATE TABLE IF NOT EXISTS expenses(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+    spent_on TEXT NOT NULL)"""
 
 
-@contextmanager
 def db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    try:
-        conn.execute(
-            """CREATE TABLE IF NOT EXISTS expenses(
-                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 title TEXT NOT NULL,
-                 category TEXT NOT NULL,
-                 amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
-                 spent_on TEXT NOT NULL)"""
-        )
-        yield conn
-        conn.commit()
-    finally:
-        conn.close()
+    return connect("EXPENSE_DB", "expenses.db", SCHEMA)
 
 
 class ExpenseIn(BaseModel):
@@ -137,3 +139,8 @@ def summary(month: str = Query(pattern=r"^\d{4}-\d{2}$")):
         "count": sum(r["count"] for r in by_category),
         "by_category": by_category,
     }
+
+# Server-rendered web UI (dashboard + HTML forms); JSON API above unchanged.
+from app.web import create_web_router  # noqa: E402
+
+app.include_router(create_web_router(db))
